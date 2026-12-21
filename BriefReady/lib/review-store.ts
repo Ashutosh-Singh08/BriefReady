@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { attachDatabasePool } from '@vercel/functions/db-connections';
 import { Pool } from 'pg';
 import type { Review } from './model';
 
@@ -14,13 +13,18 @@ let initialized: Promise<unknown> | undefined;
 async function database() {
   const connection = process.env.DATABASE_URL?.trim();
   if (!connection) {
-    // A function's filesystem cannot be shared between requests.
-    if (process.env.VERCEL) throw new Error('DATABASE_URL is required on Vercel');
+    // Render's ephemeral filesystem cannot retain reviews across deploys.
+    if (process.env.RENDER === 'true') throw new Error('DATABASE_URL is required on Render');
     return null;
   }
   if (!pool) {
     const url = new URL(connection);
-    if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+    // Render's private dpg-… hostname uses a self-signed certificate. Require TLS
+    // there; keep full certificate verification for public database endpoints.
+    if (process.env.RENDER === 'true' && /^dpg-[a-z0-9-]+$/.test(url.hostname)) {
+      url.searchParams.set('uselibpqcompat', 'true');
+      url.searchParams.set('sslmode', 'require');
+    } else if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
       url.searchParams.set('sslmode', 'verify-full');
     }
     pool = new Pool({
@@ -31,7 +35,6 @@ async function database() {
       allowExitOnIdle: true,
     });
     pool.on('error', () => console.error('Lost an idle review database connection'));
-    if (process.env.VERCEL) attachDatabasePool(pool);
   }
   // Serialize simultaneous cold starts in one implicit Postgres transaction.
   initialized ??= pool.query(`

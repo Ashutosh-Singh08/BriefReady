@@ -64,7 +64,19 @@ function makeProject(id: string, name: string, analysis: Analysis | null): Proje
   return { id, name, analysis, draft: analysis?.text || '', answers: {}, tier: 1 };
 }
 
-export default function Workspace({ initial, aiEnabled }: { initial: Analysis; aiEnabled: boolean }) {
+export default function Workspace({ initial }: { initial: Analysis }) {
+  const [aiEnabled, setAiEnabled] = useState<boolean>();
+  useEffect(() => {
+    // Ask the analysis service, not the frontend build, which provider is enabled.
+    const controller = new AbortController();
+    fetch('/api/health', { cache: 'no-store', signal: controller.signal })
+      .then((res) => res.ok ? res.json() : null)
+      .then((info) => {
+        if (typeof info?.aiEnabled === 'boolean') setAiEnabled(info.aiEnabled);
+      })
+      .catch(() => { /* The workspace still loads while the API is waking up. */ });
+    return () => controller.abort();
+  }, []);
   const [projects, setProjects] = useState<Project[]>([makeProject('sample', examples[0].title, initial)]);
   const [ready, setReady] = useState(false),
     [saved, setSaved] = useState(true),
@@ -758,9 +770,11 @@ export default function Workspace({ initial, aiEnabled }: { initial: Analysis; a
                 choices. Compare the responses and review potential risks in Pre-mortem.
               </p>
               <p className="note">
-                {aiEnabled
-                  ? 'Analysis uses local NLP and sends the brief to OpenAI for supplemental extraction.'
-                  : 'Local NLP mode. Briefs are processed on this server without an external AI provider.'}{' '}
+                {aiEnabled === undefined
+                  ? 'The analysis server may use OpenAI for supplemental extraction.'
+                  : aiEnabled
+                    ? 'Analysis uses local NLP and sends the brief to OpenAI for supplemental extraction.'
+                    : 'The analysis server processes briefs without an external AI provider.'}{' '}
                 Only explicitly shared reviews persist on the server.
               </p>
             </div>
